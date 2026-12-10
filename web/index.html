@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hokimlik Monitoring Paneli</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; background: #f4f6f9; color: #1b2430; }
+    header { background: #12355b; color: #fff; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; }
+    .container { max-width: 1200px; margin: 20px auto; padding: 0 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .card { background: #fff; border-radius: 10px; padding: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    .num { font-size: 26px; font-weight: bold; margin-top: 6px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid #e6ebf0; text-align: left; font-size: 14px; }
+    th { background: #eef2f7; }
+    button { background: #12355b; color: #fff; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
+    .err { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; padding: 10px; border-radius: 8px; white-space: pre-wrap; margin-bottom: 14px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>Tuman Hokimligi — Ijro va Monitoring Tizimi</strong></div>
+    <div>
+      <button onclick="loadDashboard()">Yangilash</button>
+      <a href="/api/v1/monitoring/export/excel" style="color:#fff;margin-left:12px;">Excel yuklash</a>
+    </div>
+  </header>
+  <div class="container">
+    <div id="err-box"></div>
+    <div class="grid" id="stats"></div>
+    <div class="card" style="margin-bottom:18px;">
+      <h3>Davlat aka imzosida kechikkan topshiriqlar (alohida nazorat)</h3>
+      <div id="davlat-block">Yuklanmoqda...</div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Kod</th>
+          <th>Mazmun</th>
+          <th>Holat</th>
+          <th>Kechikish egasi</th>
+          <th>Soat</th>
+        </tr>
+      </thead>
+      <tbody id="tasks-body"></tbody>
+    </table>
+  </div>
+  <script>
+    async function loadDashboard() {
+      const errBox = document.getElementById('err-box');
+      errBox.innerHTML = '';
+      try {
+        const res = await fetch('/api/v1/monitoring/hokim-overview');
+        const text = await res.text();
+        if (!res.ok) throw new Error(`hokim-overview HTTP ${res.status}: ${text}`);
+        const data = JSON.parse(text);
+
+        const s = data.summary || {};
+        document.getElementById('stats').innerHTML = `
+          <div class="card"><div>Jami</div><div class="num">${s.total ?? 0}</div></div>
+          <div class="card"><div>Bajarildi (2 imzo)</div><div class="num">${s.completed_two_signatures ?? 0}</div></div>
+          <div class="card"><div>Imzo kutmoqda</div><div class="num">${s.awaiting_signatures ?? 0}</div></div>
+          <div class="card"><div>Kechikkanlar</div><div class="num">${s.overdue_total ?? 0}</div></div>
+        `;
+
+        const davlatList = data.davlat_aka_delayed_block || [];
+        document.getElementById('davlat-block').innerHTML = davlatList.length
+          ? davlatList.map(x => `<div>• <b>${x.task_code ?? ''}</b>: ${x.title ?? ''} (+${x.delay_hours ?? 0} soat)</div>`).join('')
+          : '<span>Hozircha kechikkan topshiriq yo‘q.</span>';
+
+        const tRes = await fetch('/api/v1/tasks');
+        const tText = await tRes.text();
+        if (!tRes.ok) throw new Error(`tasks HTTP ${tRes.status}: ${tText}`);
+        const tJson = JSON.parse(tText);
+        const tasks = Array.isArray(tJson) ? tJson : (tJson.items || tJson.tasks || []);
+
+        document.getElementById('tasks-body').innerHTML = tasks.length
+          ? tasks.map(t => `
+              <tr>
+                <td><b>${t.task_code ?? t.code ?? ''}</b></td>
+                <td>${t.title ?? ''}</td>
+                <td>${t.status ?? ''}</td>
+                <td>${t.current_delay_owner ?? t.delay_owner ?? '-'}</td>
+                <td>${t.current_delay_hours ?? t.delay_hours ?? 0}</td>
+              </tr>
+            `).join('')
+          : '<tr><td colspan="5">Hozircha topshiriqlar yo‘q.</td></tr>';
+      } catch (e) {
+        document.getElementById('davlat-block').innerHTML = '<span>Xatolik yuz berdi</span>';
+        errBox.innerHTML = `<div class="err">${e.message}</div>`;
+      }
+    }
+    loadDashboard();
+  </script>
+</body>
+</html>

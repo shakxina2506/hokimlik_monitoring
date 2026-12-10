@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hokimlik Monitoring</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; background: #f1f5f9; color: #0f172a; }
+    .box { background: #fff; padding: 16px; border-radius: 8px; border: 1px solid #cbd5e1; margin-bottom: 16px; }
+    button { padding: 8px 14px; margin: 4px; border: none; border-radius: 6px; background: #1d4ed8; color: #fff; cursor: pointer; font-weight: bold; }
+    button.g { background: #15803d; }
+    button.r { background: #b91c1c; }
+    #log { background: #0f172a; color: #22c55e; padding: 12px; border-radius: 8px; font-family: monospace; white-space: pre-wrap; min-height: 70px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>Tuman Hokimligi — Monitoring Paneli</h2>
+    <label>Rol / User ID:
+      <select id="uid">
+        <option value="1">1 — Hokim</option>
+        <option value="2">2 — Davlat aka</option>
+        <option value="3">3 — Zam</option>
+        <option value="4" selected>4 — Ijrochi</option>
+      </select>
+    </label>
+    <button onclick="loadTasks()">Ro‘yxatni yuklash</button>
+    <button class="g" onclick="testPing()">API test</button>
+  </div>
+
+  <div class="box">
+    <strong>Yangi topshiriq qo‘shish:</strong><br /><br />
+    <input id="title" placeholder="Topshiriq matni" style="padding:8px; width:300px;" />
+    <button class="g" onclick="addTask()">Qo‘shish</button>
+  </div>
+
+  <div class="box">
+    <strong>Natija / Log:</strong>
+    <div id="log">Tayyor. Tugmani bosing...</div>
+  </div>
+
+  <table>
+    <thead>
+      <tr><th>Kod</th><th>Nomi</th><th>Holat</th><th>Tugmalar</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <script>
+    function log(msg) {
+      document.getElementById('log').textContent = msg;
+    }
+
+    async function testPing() {
+      try {
+        const r = await fetch('/api/v1/tasks');
+        log('GET /api/v1/tasks -> HTTP ' + r.status);
+      } catch (e) {
+        log('XATO: ' + e.message);
+      }
+    }
+
+    async function loadTasks() {
+      try {
+        const r = await fetch('/api/v1/tasks');
+        const txt = await r.text();
+        if (!r.ok) {
+          log('XATO ' + r.status + ': ' + txt);
+          return;
+        }
+        const list = JSON.parse(txt);
+        log('Yuklandi: ' + list.length + ' ta topshiriq');
+        document.getElementById('rows').innerHTML = list.map(t => `
+          <tr>
+            <td><b>${t.task_code}</b></td>
+            <td>${t.title}</td>
+            <td><b>${t.status}</b></td>
+            <td>
+              <button class="g" onclick="act('${t.task_code}','accept')">Qabul</button>
+              <button class="g" onclick="act('${t.task_code}','submit')">Topshirish</button>
+              <button onclick="act('${t.task_code}','sign')">Imzolash</button>
+              <button class="r" onclick="act('${t.task_code}','return')">Qaytarish</button>
+              <button class="r" onclick="act('${t.task_code}','cancel')">Bekor</button>
+            </td>
+          </tr>
+        `).join('');
+      } catch (e) {
+        log('XATO: ' + e.message);
+      }
+    }
+
+    async function act(code, kind) {
+      const uid = document.getElementById('uid').value;
+      const url = `/api/v1/tasks/${encodeURIComponent(code)}/${kind}?actor_id=${uid}&channel=web_pwa`;
+      let opts = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+      if (kind === 'submit') opts.body = JSON.stringify({ actor_id: Number(uid), comment: 'Topshirildi', channel: 'web_pwa' });
+      if (kind === 'sign') opts.body = JSON.stringify({ signer_id: Number(uid), channel: 'web_pwa' });
+      if (kind === 'return') opts.body = JSON.stringify({ signer_id: Number(uid), reason: 'Qaytarildi', channel: 'web_pwa' });
+      if (kind === 'cancel') opts.body = JSON.stringify({ actor_id: Number(uid), reason: 'Bekor qilindi', channel: 'web_pwa' });
+
+      try {
+        const r = await fetch(url, opts);
+        const txt = await r.text();
+        log(`${code} [${kind}] -> HTTP ${r.status}\n` + txt);
+        await loadTasks();
+      } catch (e) {
+        log('XATO: ' + e.message);
+      }
+    }
+
+    async function addTask() {
+      const title = document.getElementById('title').value.trim();
+      if (title.length < 3) {
+        log('Kamida 3 ta harf yozing.');
+        return;
+      }
+      const due_at = new Date(Date.now() + 86400000 * 2).toISOString();
+      try {
+        const r = await fetch('/api/v1/tasks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            creator_id: 1,
+            direction_id: 1,
+            assignee_user_id: 4,
+            title,
+            due_at,
+            expected_doc_type: 'any_file',
+            channel: 'web_pwa'
+          })
+        });
+        const txt = await r.text();
+        log('POST /api/v1/tasks -> HTTP ' + r.status + '\n' + txt);
+        if (r.ok) {
+          document.getElementById('title').value = '';
+          await loadTasks();
+        }
+      } catch (e) {
+        log('XATO: ' + e.message);
+      }
+    }
+
+    loadTasks();
+  </script>
+</body>
+</html>
